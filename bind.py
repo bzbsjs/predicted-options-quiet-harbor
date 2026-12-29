@@ -70,7 +70,7 @@ def main():
         "side": "buy",
         "qty": "0.01",
         "type": "limit",
-        "limit_price": "1.00",
+        "limit_price": "5",
         "time_in_force": "gtc",
     }
     req = urllib.request.Request(
