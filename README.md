@@ -5,9 +5,10 @@
 [![reward](https://make.fun/badge/predicted-options-all-week-01/bzbsjs/predicted-options-quiet-harbor/reward.svg)](https://make.fun/bounty/predicted-options-all-week-01?utm_source=github&utm_medium=readme&utm_campaign=predicted-options-all-week-01)
 
 Quiet Harbor Options is a conservative long-premium options basket that
-races live on predicted.gg. It buys slightly in-the-money calls or puts
+races live on predicted.gg. It buys near-the-money calls or puts
 (direction from each underlying's daily trend) across a dozen-plus
-diversified US ETFs plus BTC and ETH crypto options, with a total
+venue-listed US underlyings (broad and bond ETFs, leveraged Nasdaq
+ETFs and mega-cap names) plus BTC and ETH crypto options, with a total
 premium budget of roughly 3-4% of the $100,000 paper account. It never
 sells an option naked, so every position's worst case is its premium.
 US contracts expire 2027-01-15 and crypto contracts 2027-01-29, both

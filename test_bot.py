@@ -20,13 +20,13 @@ def test_trend_direction():
 
 def test_us_symbols():
     symbol, strike = bot.us_option_symbol("XLF", 52.0, True)
-    assert symbol == "XLF270115C00050000", symbol
-    assert strike == 50.0
+    assert symbol == "XLF270115C00051000", symbol
+    assert strike == 51.0
     symbol, strike = bot.us_option_symbol("XLF", 52.0, False)
-    assert symbol == "XLF270115P00054000", symbol
-    assert strike == 54.0
+    assert symbol == "XLF270115P00053000", symbol
+    assert strike == 53.0
     symbol, _ = bot.us_option_symbol("IEF", 95.0, True)
-    assert symbol == "IEF270115C00093000", symbol
+    assert symbol == "IEF270115C00094000", symbol
 
 
 def test_crypto_symbols():
@@ -41,6 +41,8 @@ def test_crypto_symbols():
 def test_basket_is_conservative():
     us = {ticker: series(45 + 3 * i, 0.003 if i % 2 else -0.003)
           for i, ticker in enumerate(bot.US_CANDIDATES)}
+    us.update({ticker: series(300 + 40 * i, 0.003 if i % 2 else -0.003)
+               for i, ticker in enumerate(bot.LARGE_CANDIDATES)})
     crypto = {"BTC_USDC": series(30000, 0.005),
               "ETH_USDC": series(1000, -0.005)}
     orders, notes = bot.plan_basket(us, crypto)
@@ -53,6 +55,13 @@ def test_basket_is_conservative():
     symbols = [o["symbol"] for o in orders]
     assert any("C0" in s or s.endswith("-C") for s in symbols)
     assert any("P0" in s or s.endswith("-P") for s in symbols)
+
+
+def test_large_otm_symbol():
+    symbol, strike = bot.us_option_symbol("SPY", 735.0, False,
+                                          otm_fraction=bot.LARGE_OTM_FRACTION)
+    assert symbol == "SPY270115P00690000", symbol
+    assert strike == 690.0
 
 
 def test_expensive_underlyings_skipped():

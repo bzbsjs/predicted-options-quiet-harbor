@@ -7,12 +7,16 @@ therefore never sells an option naked and never lets one contract decide
 the week:
 
 * Long only, defined risk.  Every position is a bought call or put, so
-  the worst case for a position is the premium paid for it.
+  the worst case for a position is the premium paid for it.  Only
+  underlyings the venue actually lists options on are traded (checked
+  against its instruments endpoint): a first basket of sector ETFs was
+  mostly refused as underlying_not_listed, which is why the candidate
+  list below is the venue's listed universe, not a generic ETF list.
 * Small premium budget.  The whole basket targets roughly $3,000-$4,000
   of premium on a $100,000 paper account (about 3-4% of equity), spread
   over 12 or more underlyings: US sector / regional / bond / commodity
   ETFs plus BTC and ETH crypto options on Deribit.
-* Slightly in-the-money, weeks to expiry.  US contracts expire
+* Near-the-money, weeks to expiry.  US contracts expire
   2027-01-15 and crypto contracts 2027-01-29, both after the race ends
   on 2027-01-04, so theta over the race window stays modest and no
   contract can expire or be exercised mid-race.
@@ -57,14 +61,21 @@ BASE_URL = os.environ.get("PREDICTED_BASE_URL", "https://predicted.gg").rstrip("
 YAHOO_CHART = "https://query1.finance.yahoo.com/v8/finance/chart"
 KRAKEN_OHLC = "https://api.kraken.com/0/public/OHLC"
 
-# Diversified, low-share-price ETFs first: one standard contract on a
-# $50 underlying is about $5,000 of share exposure, which keeps a single
-# contract from dominating a $100,000 account.  Candidates whose share
-# price makes one contract too large are skipped automatically.
+# The venue lists US options on a small universe (verified against its
+# instruments endpoint on 2026-12-29): broad ETFs, bond ETFs, leveraged
+# Nasdaq ETFs and a set of mega-cap names.  Low-share-price names come
+# first, because one standard contract on a $50 underlying is about
+# $5,000 of share exposure and cannot dominate a $100,000 account.
 US_CANDIDATES = [
-    "XLF", "EEM", "SLV", "HYG", "XLE", "TLT", "DBC", "UUP",
-    "EWJ", "GDX", "VWO", "IEF", "XLU", "XLP", "FXY", "FXE",
+    "INTC", "TQQQ", "SQQQ", "HYG", "TLT", "LQD", "ORCL", "WMT", "NVDA",
 ]
+# Higher-share-price listed names are traded further out of the money
+# (see LARGE_OTM_FRACTION), so one contract stays a small premium
+# ticket with modest delta instead of a five-figure exposure.
+LARGE_CANDIDATES = [
+    "IWM", "GLD", "AAPL", "AMZN", "GOOGL", "PLTR", "QQQ", "SPY", "META",
+]
+LARGE_OTM_FRACTION = 0.06
 CRYPTO_CANDIDATES = [  # (predicted prefix, Kraken pair, quantity)
     ("BTC_USDC", "XBTUSD", "0.10"),
     ("ETH_USDC", "ETHUSD", "2"),
@@ -72,9 +83,9 @@ CRYPTO_CANDIDATES = [  # (predicted prefix, Kraken pair, quantity)
 
 US_EXPIRY = "270115"        # OCC form: 2027-01-15
 CRYPTO_EXPIRY = "29JAN27"   # Deribit form: 2027-01-29
-ITM_FRACTION = 0.02         # strike about 2% in the money
-MAX_POSITIONS = 14
-MAX_SPOT_FOR_ONE_CONTRACT = 115.0
+ITM_FRACTION = 0.005        # strike near the money, slightly ITM
+MAX_POSITIONS = 16
+MAX_SPOT_FOR_ONE_CONTRACT = 160.0
 TARGET_DELTA_USD = 3000.0   # per position, approximate
 MAX_CONTRACTS = 2
 PREMIUM_BUDGET_USD = 4200.0
@@ -115,20 +126,23 @@ def trend_score(closes):
 
 def strike_step(spot):
     """Listed strike increment guessed from the share price."""
-    if spot >= 200:
-        return 5.0
     if spot >= 100:
-        return 2.5
+        return 5.0
     if spot >= 25:
         return 1.0
     return 0.5
 
 
-def us_option_symbol(ticker, spot, is_call):
-    """OCC symbol for a strike about ITM_FRACTION in the money."""
+def us_option_symbol(ticker, spot, is_call, otm_fraction=None):
+    """OCC symbol for a strike about ITM_FRACTION in the money, or
+    otm_fraction out of the money when that is given (large underlyings)."""
     step = strike_step(spot)
-    raw = spot * (1 - ITM_FRACTION) if is_call else spot * (1 + ITM_FRACTION)
-    strike = math.floor(raw / step) * step if is_call else math.ceil(raw / step) * step
+    if otm_fraction is None:
+        raw = spot * (1 - ITM_FRACTION) if is_call else spot * (1 + ITM_FRACTION)
+        strike = math.floor(raw / step) * step if is_call else math.ceil(raw / step) * step
+    else:
+        raw = spot * (1 + otm_fraction) if is_call else spot * (1 - otm_fraction)
+        strike = math.ceil(raw / step) * step if is_call else math.floor(raw / step) * step
     strike = max(strike, step)
     kind = "C" if is_call else "P"
     return f"{ticker}{US_EXPIRY}{kind}{int(round(strike * 1000)):08d}", strike
@@ -153,7 +167,7 @@ def estimated_premium_usd(spot, strike, is_call, multiplier, qty):
     return (intrinsic + 0.018 * spot) * multiplier * qty
 
 
-def plan_basket(us_closes, crypto_closes):
+def plan_basket(us_closes, crypto_closes, held_underlyings=()):
     """Build the opening basket from {name: closes} mappings.
 
     Returns a list of order dicts (without client_order_id) plus a
@@ -165,6 +179,8 @@ def plan_basket(us_closes, crypto_closes):
     for ticker in US_CANDIDATES:
         if len(orders) >= MAX_POSITIONS:
             break
+        if ticker in held_underlyings:
+            continue
         closes = us_closes.get(ticker) or []
         if len(closes) < 35:
             continue
@@ -204,6 +220,31 @@ def plan_basket(us_closes, crypto_closes):
                        "time_in_force": "gtc"})
         notes.append(f"{symbol} x{qty_text} score {score:+.2f} "
                      f"spot {spot:,.0f} est. premium ${premium:,.0f}")
+
+    for ticker in LARGE_CANDIDATES:
+        if len(orders) >= MAX_POSITIONS:
+            break
+        if ticker in held_underlyings:
+            continue
+        closes = us_closes.get(ticker) or []
+        if len(closes) < 35:
+            continue
+        spot = closes[-1]
+        score = trend_score(closes)
+        is_call = score >= 0
+        symbol, strike = us_option_symbol(ticker, spot, is_call,
+                                          otm_fraction=LARGE_OTM_FRACTION)
+        # Out-of-the-money premium is mostly time value; allow 0.7% of
+        # spot in the budget estimate.
+        premium = 0.007 * spot * 100
+        if spent + premium > PREMIUM_BUDGET_USD and len(orders) >= 10:
+            continue
+        spent += premium
+        orders.append({"symbol": symbol, "asset_class": "option",
+                       "side": "buy", "qty": "1", "type": "market",
+                       "time_in_force": "day"})
+        notes.append(f"{symbol} x1 score {score:+.2f} spot {spot:.2f} "
+                     f"est. premium ${premium:,.0f} (large, OTM)")
 
     notes.append(f"basket: {len(orders)} positions, "
                  f"estimated premium ${spent:,.0f} of ${PREMIUM_BUDGET_USD:,.0f} budget")
@@ -361,9 +402,9 @@ class Bot:
                 "position_effect": "close",
             })
 
-    def open_basket(self):
+    def open_basket(self, held_underlyings=()):
         us_closes = {}
-        for ticker in US_CANDIDATES:
+        for ticker in US_CANDIDATES + LARGE_CANDIDATES:
             try:
                 us_closes[ticker] = fetch_us_closes(ticker)
             except Exception as e:
@@ -374,7 +415,7 @@ class Bot:
                 crypto_closes[prefix] = fetch_crypto_closes(pair)
             except Exception as e:
                 print(f"skip {prefix}: {e}")
-        orders, notes = plan_basket(us_closes, crypto_closes)
+        orders, notes = plan_basket(us_closes, crypto_closes, held_underlyings)
         for line in notes:
             print(line)
         if len(orders) < 10:
@@ -425,7 +466,8 @@ class Bot:
             if not us_session_open(now):
                 print("US session closed; waiting to open the basket")
                 return True
-            self.open_basket()
+            held = {symbol.split("2")[0] for symbol in positions}
+            self.open_basket(held_underlyings=held)
         return True
 
 
